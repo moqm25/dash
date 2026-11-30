@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0; url=./eisenhower/public/">
+  <title>Opening your Eisenhower dashboard</title>
+  <script>
+    const dashboard = new URL('./eisenhower/public/', location.href);
+    if (location.hash === '#schedule' || location.hash === '#live') {
+      dashboard.hash = location.hash;
+    }
+    location.replace(dashboard.href);
+  </script>
+</head>
+<body>
+  <p>Opening your commute dashboard… <a href="./eisenhower/public/">Open it here</a> if you aren’t redirected.</p>
+</body>
+</html>
