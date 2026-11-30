@@ -1,6 +1,7 @@
 import { getDirection, getServiceDay, getSchedule, getUpcomingSchedule, formatClock, formatTime } from './schedule.js';
 import { getLiveData } from './tracker.js';
-import { getBusDirection } from './map-direction.js';
+import { getBusDirection, COMMUTE_ENDPOINTS } from './map-direction.js';
+import { getVehicleContext } from './bus-selection.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -33,8 +34,8 @@ hydrateIcons();
 
 let savedDirection = '1';
 try { savedDirection = localStorage.getItem('eisenhower-direction') === '0' ? '0' : '1'; } catch {}
-const state = {direction:savedDirection, data:null, live:null, lastSuccess:null, lastAttempt:0, request:0, busy:false, day:getServiceDay().dayKey==='weekend'?(getServiceDay().weekday===0?'sunday':'saturday'):'weekday', view:'live', destinationClosed:true, map:null, mapRoute:null, mapVehicles:null, mapStops:null, selectedVehicle:null, lastMapDirection:null, selectedStop:null, alertSnapshot:true, alertCache:null, alertsVerifiedAt:null, timer:null, vehicleSignature:null, autoFitLive:true};
-const HOME = {lat:38.802525,lon:-77.121925};
+const state = {direction:savedDirection, data:null, live:null, lastSuccess:null, lastAttempt:0, request:0, busy:false, day:getServiceDay().dayKey==='weekend'?(getServiceDay().weekday===0?'sunday':'saturday'):'weekday', view:'live', destinationClosed:true, map:null, mapRoute:null, mapVehicles:null, mapStops:null, selectedVehicle:null, lastMapDirection:null, selectedStop:null, alertSnapshot:true, alertCache:null, alertsVerifiedAt:null, timer:null, vehicleSignature:null, autoFitLive:true, mapCoarse:false, mapInteractive:false};
+const HOME = COMMUTE_ENDPOINTS.home;
 const snapshotAlerts = [
   {title:'Temporary Bus Stop Closure on Line 32',text:'The bus stop at 5001 Eisenhower Av (4000818) is closed due to nearby construction until further notice.',stopIds:['1_508']},
   {title:'Temporary Stop Closure on Line 32',text:'The eastbound stop at Eisenhower Av + Cameron Parke Ct (4000989) is closed due to nearby construction. Check DASH for reopening.',stopIds:['1_593']},
@@ -57,17 +58,18 @@ function renderJourney() {
   if(!state.data)return;
   const east=state.direction==='1',o=origin(),d=destination();
   $('#origin-name').textContent=east?o.name:'Eisenhower Avenue station';
-  $('#origin-detail').textContent=east?`Stop ${o.code} · Eastbound`:`Hoffman St · Stop ${o.code} · Westbound`;
+  $('#origin-detail').textContent=east?'Eastbound pickup':'Hoffman St · Westbound pickup';
   $('#destination-name').textContent=east?'Eisenhower Avenue station':'4926 Eisenhower Av';
-  $('#destination-detail').textContent=east?'Eisenhower Av + Hoffman St':state.destinationClosed?'Alight at Warburton St · Walk to 4926':'Alight at 5001 Eisenhower Av · Opposite 4926';
-  $('#map-direction').textContent=east?'Toward King St-Old Town':'Toward West Alexandria';
+  $('#destination-detail').textContent=east?'Hoffman St · Metro connection':state.destinationClosed?'Warburton St + walk to 4926':'5001 Eisenhower Av · Opposite 4926';
+  $('#map-direction').textContent=east?'To station':'To 4926';
   $('#swap').setAttribute('aria-label',east?'Swap direction, go back to 4926 Eisenhower Avenue':'Swap direction, go to Eisenhower Avenue station');
   $('#walk-link').href=navigateUrl(o);
-  $('#walk-link-sub').textContent=east?'4926 Eisenhower Av':'Hoffman St, westbound side';
+  $('#walk-link').setAttribute('aria-label',`Walking directions to your pickup at ${o.name}`);
+  $('#arrival-place').textContent=east?'At station':state.destinationClosed?'At Warburton':'At return stop';
   $('#ride-stops').textContent=`${Math.max(0,segment().filter(s=>!isClosed(s)).length-1)} stops${east?'':state.destinationClosed?' + walk':''}`;
   $('#alert-count').textContent=alerts().length;
   $('#service-notice').hidden=alerts().length===0;
-  $('#service-notice-text').textContent=!east&&state.destinationClosed?'Your usual return stop is closed. Alight at Warburton St, then walk to 4926.':alerts().some(a=>a.text.includes('4000989'))?'Stop closure on your route: Cameron Parke Ct. Your boarding stop is open.':`${alerts().length} service ${alerts().length===1?'alert':'alerts'} on Route 32. Check before travelling.`;
+  $('#service-notice-text').textContent=!east&&state.destinationClosed?'Return stop closed. Use Warburton.':alerts().some(a=>a.text.includes('4000989'))?'1 stop skipped · Your pickup is open':`${alerts().length} Route 32 service ${alerts().length===1?'alert':'alerts'}`;
   renderTimeline();renderSchedule();drawMap();
 }
 
@@ -99,7 +101,9 @@ function renderArrivals() {
   $('#arrival-mode').textContent=live?'LIVE ARRIVAL':first?'SCHEDULED':'NO DEPARTURES';
   $('#arrival-mode').classList.toggle('live',live);
   const duration=tripDuration(first);
-  $('#ride-duration').textContent=duration?`${duration} min${first?` · ${formatTime(first.boardingTime+duration*60_000)}`:''}`:'See timetable';
+  $('#ride-duration').textContent=duration?`≈ ${duration} min`:'See timetable';
+  $('#ride-arrival').textContent=first&&duration?`≈ ${formatTime(first.boardingTime+duration*60_000)}`:'Unavailable';
+  $('#next-bus-identity').textContent=first?.vehicleId?`Bus ${first.vehicleId.replace(/^1_/,'')}`:first?'Scheduled departure':'No upcoming service';
   if(!first){
     $('#next-arrival').innerHTML=`<div class="arrival-time compact"><span>${items.expired?'Timetable expired':'No departures'}</span></div><p class="arrival-caption">${items.expired?'Check DASH for the updated timetable.':items.notYetValid?'The published timetable has not started yet.':'Check the official tracker for service updates.'}</p>`;
     $('#following-arrivals').innerHTML='<p class="arrival-caption">No upcoming trips in the published service calendar.</p>';
@@ -107,10 +111,10 @@ function renderArrivals() {
     const mins=Math.max(0,Math.ceil((first.boardingTime-now)/60000)),sameDate=getServiceDay(first.boardingTime).serviceDate===getServiceDay(now).serviceDate;
     const display=mins<100?(mins===0?'Due':mins):formatTime(first.boardingTime);
     const clockDisplay=mins>=100;
-    let caption=`${sameDate?'At':'Tomorrow at'} <strong>${formatTime(first.boardingTime)}</strong>`;
-    if(live&&first.stopsAway!==null&&first.stopsAway!==undefined)caption+=`<span class="arrival-tag">${first.stopsAway===0?'At your stop':`${first.stopsAway} stops away`}</span>`;
-    else if(first.progress==='previous-trip')caption+=' · Finishing previous trip';
-    else if(!live)caption+=' · Timetable estimate';
+    let caption=`Pickup ${sameDate?'at':'tomorrow at'} <strong>${formatTime(first.boardingTime)}</strong>`;
+    if(live&&first.stopsAway!==null&&first.stopsAway!==undefined)caption+=`<span class="arrival-tag">${first.stopsAway===0?'At your pickup':`${first.stopsAway} stops before pickup`}</span>`;
+    else if(first.progress==='previous-trip')caption+='<span class="arrival-tag">Finishing previous trip</span>';
+    else if(!live)caption+='<span class="arrival-tag">Timetable estimate</span>';
     if(items.calendarUncertain&&!live)caption='<strong>Holiday schedule unconfirmed.</strong> Check official DASH service.';
     $('#next-arrival').innerHTML=`<div class="arrival-time ${clockDisplay?'compact':''}"><span>${escape(display)}</span>${clockDisplay||mins===0?'':'<small>min</small>'}</div><p class="arrival-caption">${caption}</p>`;
     $('#following-arrivals').innerHTML=items.slice(1,3).map(item=>{
@@ -120,7 +124,7 @@ function renderArrivals() {
     }).join('')||'<p class="arrival-caption">Last published trip for this service day.</p>';
   }
   const age=state.lastSuccess?Math.max(0,Math.floor((now-state.lastSuccess)/1000)):null;
-  $('#updated-at').textContent=connected&&age!==null?`Updated ${age<5?'just now':`${age}s ago`} · Auto-refresh on`:state.busy?'Connecting to live tracker…':'Scheduled times · Retrying live tracker';
+  $('#updated-at').textContent=connected&&age!==null?`Updated ${age<5?'just now':`${age}s ago`}`:state.busy?'Connecting to DASH…':'Live offline · Scheduled times';
   renderVehicles(items[0]);
 }
 
@@ -163,11 +167,23 @@ function renderSchedule(){
 }
 
 function initMap(){
-  if(!window.L){$('#map-fallback').hidden=false;return;}
-  state.map=L.map('map',{zoomControl:true,scrollWheelZoom:false,attributionControl:true}).setView([38.803,-77.096],13);
+  if(!window.L){$('#map-fallback').hidden=false;$('#map-fit').disabled=true;$('#map-interact').disabled=true;return;}
+  state.mapCoarse=matchMedia('(pointer: coarse), (max-width:620px)').matches;
+  state.mapViewportWidth=window.innerWidth;
+  state.map=L.map('map',{zoomControl:true,scrollWheelZoom:false,attributionControl:true,dragging:!state.mapCoarse,touchZoom:!state.mapCoarse,doubleClickZoom:!state.mapCoarse,boxZoom:!state.mapCoarse}).setView([38.803,-77.096],13);
   let tileErrors=0;
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',maxZoom:19}).on('tileerror',()=>{if(++tileErrors>5)$('#map-live-label').textContent='Route overlay';}).addTo(state.map);
   state.mapRoute=L.layerGroup().addTo(state.map);state.mapStops=L.layerGroup().addTo(state.map);state.mapVehicles=L.layerGroup().addTo(state.map);
+  setMapInteraction(false);
+}
+function setMapInteraction(enabled){
+  if(!state.map)return;
+  state.mapInteractive=state.mapCoarse?Boolean(enabled):true;
+  for(const handler of ['dragging','touchZoom','doubleClickZoom','boxZoom'])state.map[handler]?.[state.mapInteractive?'enable':'disable']?.();
+  $('#map-panel').classList.toggle('is-interacting',state.mapInteractive);
+  $('#map-interact').setAttribute('aria-pressed',String(state.mapCoarse&&state.mapInteractive));
+  $('#map-interact').setAttribute('aria-label',state.mapInteractive?'Finish moving map':'Move map');
+  $('#map-interact').innerHTML=`${icon('map')}<span>${state.mapCoarse&&state.mapInteractive?'Done':'Move map'}</span>`;
 }
 const distance=(a,b)=>Math.hypot((a.lat-b.lat)*111_320,(a.lon-b.lon)*86_750);
 function nearestIndex(points,stop){let index=0,best=Infinity;points.forEach((p,i)=>{const d=Math.hypot(p[0]-stop.lat,p[1]-stop.lon);if(d<best){index=i;best=d;}});return index;}
@@ -182,50 +198,56 @@ function drawMap(){
   L.polyline(ride,{color:'#4d6421',weight:7,opacity:1}).addTo(state.mapRoute);
   const selected=new Set(segment().map(s=>s.id));
   for(const stop of r.stops){
-    if(stop.id===o.id||stop.id===d.id)continue;
+    if(stop.id===o.id||stop.id===d.id||!selected.has(stop.id))continue;
     const closed=isClosed(stop),active=selected.has(stop.id);
     L.circleMarker([stop.lat,stop.lon],{radius:active?4:2.5,color:closed?'#9c6828':active?'#637729':'#969d91',weight:active?1.8:1,fillColor:closed?'#eedcc3':'white',fillOpacity:1}).bindPopup(popupStop(stop)).bindTooltip(escape(prettyStop(stop)),{direction:'top'}).addTo(state.mapStops);
   }
-  [o,d].forEach((stop,i)=>L.marker([stop.lat,stop.lon],{icon:L.divIcon({className:'endpoint-wrapper',html:`<span class="endpoint-marker ${i?'end':''}">${i?'B':'A'}</span>`,iconSize:[25,25],iconAnchor:[12,12]})}).bindPopup(popupStop(stop)).addTo(state.mapStops));
+  [o,d].forEach((stop,i)=>{
+    const name=state.direction==='1'?(i?'Station':'4926'):(i?(state.destinationClosed?'Warburton':'4926'):'Station');
+    const side=name==='Station'?'right':name==='4926'?'left':'top';
+    const offset=side==='right'?[12,0]:side==='left'?[-12,0]:[0,-12];
+    L.marker([stop.lat,stop.lon],{icon:L.divIcon({className:'endpoint-wrapper',html:`<span class="endpoint-marker ${i?'end':''}">${i?'B':'A'}</span>`,iconSize:[25,25],iconAnchor:[12,12]}),title:name}).bindPopup(popupStop(stop)).bindTooltip(name,{permanent:true,direction:side,offset,className:'endpoint-label'}).addTo(state.mapStops);
+  });
   if(state.direction==='0'&&state.destinationClosed){
     L.polyline([[d.lat,d.lon],[HOME.lat,HOME.lon]],{color:'#637729',weight:3,dashArray:'4 7'}).bindTooltip('Walking connection to 4926 (route not measured)').addTo(state.mapRoute);
-    L.circleMarker([HOME.lat,HOME.lon],{radius:5,color:'#637729',weight:2,fillColor:'white',fillOpacity:1}).bindPopup(`<strong>4926 Eisenhower Av</strong><br><small>Your final destination</small><br><a href="${navigateUrl(HOME)}" target="_blank" rel="noopener noreferrer">Walking directions ↗</a>`).addTo(state.mapStops);
+    L.circleMarker([HOME.lat,HOME.lon],{radius:5,color:'#637729',weight:2,fillColor:'white',fillOpacity:1}).bindPopup(`<strong>4926 Eisenhower Av</strong><br><small>Your final destination</small><br><a href="${navigateUrl(HOME)}" target="_blank" rel="noopener noreferrer">Walking directions ↗</a>`).bindTooltip('4926',{permanent:true,direction:'left',offset:[-12,0],className:'endpoint-label'}).addTo(state.mapStops);
   }
   if(state.lastMapDirection!==state.direction){fitJourney();state.lastMapDirection=state.direction;}
 }
-function fitJourney(){if(!state.map||!origin())return;const stops=[...segment()];if(state.selectedVehicle)stops.push(state.selectedVehicle);state.map.invalidateSize();state.map.fitBounds(L.latLngBounds(stops.map(s=>[s.lat,s.lon])),{paddingTopLeft:[28,60],paddingBottomRight:[35,45],maxZoom:15,animate:!matchMedia('(prefers-reduced-motion: reduce)').matches});}
+function fitJourney(){if(!state.map||!origin())return;setMapInteraction(false);const stops=[...segment()];if(state.direction==='0'&&state.destinationClosed)stops.push(HOME);if(state.selectedVehicle)stops.push(state.selectedVehicle);state.map.invalidateSize();state.map.fitBounds(L.latLngBounds(stops.map(s=>[s.lat,s.lon])),{paddingTopLeft:[60,60],paddingBottomRight:[70,60],maxZoom:15,animate:!matchMedia('(prefers-reduced-motion: reduce)').matches});}
 function closestStop(vehicle){const stops=route().stops;return stops.reduce((closest,stop)=>distance(stop,vehicle)<distance(closest,vehicle)?stop:closest,stops[0]);}
 function renderVehicles(firstArrival){
-  const now=Date.now(),vehicles=(state.live?.vehicles||[]).filter(v=>v.recordedAt&&now-v.recordedAt<120_000);
-  const markerSize=matchMedia('(max-width:620px)').matches?28:34;
-  const signature=JSON.stringify([state.direction,markerSize,vehicles.map(v=>[v.id,v.lat,v.lon,v.bearing,v.direction,v.recordedAt])]);
+  const now=Date.now(),context=getVehicleContext(state.live?.vehicles||[],firstArrival,route(),now);
+  state.selectedVehicle=context.nextVehicle;
+  const vehicles=context.vehicles;
+  const signature=JSON.stringify([state.direction,context.nextVehicle?.id,vehicles.map(({vehicle:v,role})=>[v.id,v.lat,v.lon,v.direction,v.recordedAt,role])]);
   if(state.mapVehicles&&state.vehicleSignature!==signature){
   state.mapVehicles.clearLayers();
-  for(const v of vehicles){
-    const r=route(),nearby=closestStop(v),heading=getBusDirection(v,r,state.direction);
-    const stopIndex=r.stops.indexOf(nearby),startIndex=r.stops.indexOf(origin()),endIndex=r.stops.findIndex(s=>s.id===r.destinationId);
-    const onCommute=stopIndex>=startIndex&&stopIndex<=endIndex;
+  for(const {vehicle:v,role,onCommute} of vehicles){
+    const markerSize=role==='next'?40:32;
+    const r=route(),nearby=closestStop(v),heading=getBusDirection(v,state.direction);
     const description=onCommute?heading.description:`Heading toward ${r.headsign}`;
     const busId=v.id.replace(/^1_/,'');
-    const directionBadge=`<span class="bus-direction" aria-hidden="true"><span class="bus-heading-arrow" style="--bus-heading:${heading.bearing}deg">${icon('arrow-up')}</span>${onCommute?`<span class="bus-direction-label">${escape(heading.label)}</span>`:''}</span>`;
-    L.marker([v.lat,v.lon],{icon:L.divIcon({className:'bus-wrapper',html:`${directionBadge}<span class="bus-marker">${icon('bus')}</span>`,iconSize:[markerSize,markerSize],iconAnchor:[markerSize/2,markerSize/2]}),title:`Bus ${busId} · ${description}`,zIndexOffset:500}).bindPopup(`<strong>DASH 32 · Bus ${escape(busId)}</strong><br>${escape(description)}<br>Near ${escape(prettyStop(nearby))}<br><small>GPS updated ${Math.max(0,Math.floor((now-v.recordedAt)/1000))}s ago</small>`).addTo(state.mapVehicles);
+    const roleLabel=role==='next'?`Your next bus · ${busId}`:role==='passed'?`Bus ${busId} · Passed pickup`:`Bus ${busId} · Other Route 32 bus`;
+    const directionBadge=onCommute?`<span class="bus-direction" aria-hidden="true"><span class="bus-heading-arrow" style="--bus-heading:${heading.bearing}deg">${icon('arrow-up')}</span><span class="bus-direction-label">${escape(heading.label)}</span></span>`:'';
+    const identity=role==='next'?`<span class="bus-identity bus-identity--next">Next · ${escape(busId)}</span>`:role==='passed'&&onCommute?'<span class="bus-identity">Passed pickup</span>':'';
+    L.marker([v.lat,v.lon],{icon:L.divIcon({className:`bus-wrapper bus-wrapper--${role}`,html:`${directionBadge}<span class="bus-marker bus-marker--${role}">${icon('bus')}</span>${identity}`,iconSize:[markerSize,markerSize],iconAnchor:[markerSize/2,markerSize/2]}),title:`${roleLabel} · ${description}`,zIndexOffset:role==='next'?700:400}).bindPopup(`<strong>${escape(roleLabel)}</strong><br>${escape(description)}<br>Near ${escape(prettyStop(nearby))}<br><small>GPS updated ${Math.max(0,Math.floor((now-v.recordedAt)/1000))}s ago</small>`).addTo(state.mapVehicles);
   }
   state.vehicleSignature=signature;
   }
-  const match=firstArrival?.progress!=='previous-trip'?vehicles.find(v=>v.id===firstArrival?.vehicleId&&(!firstArrival.tripId||v.tripId===firstArrival.tripId)):null;
-  state.selectedVehicle=match||vehicles.reduce((closest,v)=>!closest||distance(v,origin())<distance(closest,origin())?v:closest,null);
   const v=state.selectedVehicle;
   if(v&&state.autoFitLive&&state.view==='live'){fitJourney();state.autoFitLive=false;}
   $('#map-live-label').textContent=vehicles.length?`${vehicles.length} ${vehicles.length===1?'bus':'buses'} live`:'Route map';
   $('#map-live-label').classList.toggle('live',vehicles.length>0);
   $('#follow-bus').disabled=!v||!state.map;
+  $('#follow-bus').hidden=!v||!state.map;
   if(v){
     const nearby=closestStop(v),age=Math.max(0,Math.floor((now-v.recordedAt)/1000));
-    $('#vehicle-title').textContent=`Bus ${v.id.replace(/^1_/,'')} · Near ${prettyStop(nearby)}`;
-    $('#vehicle-subtitle').textContent=`GPS updated ${age<5?'just now':`${age}s ago`}${match&&firstArrival?.stopsAway!==null?` · ${firstArrival.stopsAway} stops from boarding`:' · Tap Find bus to locate'}`;
+    $('#vehicle-title').textContent=`Your next bus · ${v.id.replace(/^1_/,'')}`;
+    $('#vehicle-subtitle').textContent=`Near ${prettyStop(nearby)} · GPS ${age<5?'just updated':`${age}s ago`}`;
   }else{
-    $('#vehicle-title').textContent=state.live?.locationsAvailable?'No active bus positions in this direction':'Bus locations temporarily unavailable';
-    $('#vehicle-subtitle').textContent='Your route and stops are shown on the map';
+    $('#vehicle-title').textContent=firstArrival?.vehicleId?`Bus ${firstArrival.vehicleId.replace(/^1_/,'')} · Location pending`:firstArrival?'Next bus location unconfirmed':'No upcoming bus located';
+    $('#vehicle-subtitle').textContent=vehicles.length?`${vehicles.length} other ${vehicles.length===1?'bus':'buses'} on route · Waiting for next bus GPS`:'Your route is shown. Live GPS is temporarily unavailable.';
   }
   renderTimeline();
 }
@@ -280,11 +302,20 @@ $('#notice-details').addEventListener('click',()=>showDialog('alerts'));
 $('#close-dialog').addEventListener('click',()=>$('#details-dialog').close());
 $('#details-dialog').addEventListener('click',e=>{if(e.target===$('#details-dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}});
 $('#map-fit').addEventListener('click',fitJourney);
-$('#follow-bus').addEventListener('click',()=>{const v=state.selectedVehicle;if(v&&state.map){const b=L.latLngBounds([[origin().lat,origin().lon],[v.lat,v.lon]]);state.map.fitBounds(b,{paddingTopLeft:[45,60],paddingBottomRight:[45,55],maxZoom:15});}});
+$('#map-interact').addEventListener('click',()=>setMapInteraction(!state.mapInteractive));
+$('#follow-bus').addEventListener('click',()=>{const v=state.selectedVehicle;if(v&&state.map){setMapInteraction(false);const b=L.latLngBounds([[origin().lat,origin().lon],[v.lat,v.lon]]);state.map.fitBounds(b,{paddingTopLeft:[45,60],paddingBottomRight:[45,70],maxZoom:15});}});
 window.addEventListener('hashchange',setView);
 window.addEventListener('online',()=>refresh());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderArrivals();if(Date.now()-state.lastAttempt>15_000)refresh();}});
-window.addEventListener('resize',()=>state.map?.invalidateSize());
+window.addEventListener('resize',()=>{
+  if(!state.map)return;
+  const coarse=matchMedia('(pointer: coarse), (max-width:620px)').matches;
+  const widthChanged=Number.isFinite(window.innerWidth)&&Math.abs(window.innerWidth-state.mapViewportWidth)>20;
+  const modeChanged=coarse!==state.mapCoarse;
+  state.mapCoarse=coarse;state.mapViewportWidth=window.innerWidth;
+  state.map.invalidateSize();
+  if(modeChanged||widthChanged)requestAnimationFrame(fitJourney);
+});
 $('#local-date').textContent=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric'}).format(new Date());
 setView();
 try{

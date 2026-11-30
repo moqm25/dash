@@ -24,17 +24,17 @@
         <a href="#live" data-view="live" class="nav-link active"><i data-icon="radar"></i><span>Live commute</span></a>
         <a href="#schedule" data-view="schedule" class="nav-link"><i data-icon="calendar"></i><span>Timetable</span></a>
       </nav>
-      <div class="header-right"><span class="local-date" id="local-date"></span><span class="route-pill"><span class="tiny-bus" data-icon="bus"></span>DASH <b>32</b></span></div>
+      <div class="header-right"><span class="local-date" id="local-date"></span><span class="route-pill"><span class="tiny-bus" data-icon="bus"></span>DASH <b>32</b></span><button class="icon-button refresh-button" id="refresh" title="Refresh live arrivals" aria-label="Refresh live arrivals"><i data-icon="refresh"></i></button></div>
     </header>
 
     <main id="main">
-      <div class="page-heading"><div><p class="overline">YOUR DAILY CONNECTION</p><h1 id="view-title">A little less waiting.</h1></div><div class="connection"><span class="status-dot" id="connection-dot"></span><span id="connection-status">Connecting to DASH</span><button class="icon-button refresh-button" id="refresh" title="Refresh live arrivals" aria-label="Refresh live arrivals"><i data-icon="refresh"></i></button></div></div>
+      <div class="page-heading"><div><p class="overline">YOUR DAILY CONNECTION</p><h1 id="view-title">A little less waiting.</h1></div><div class="connection"><span class="status-dot" id="connection-dot"></span><span id="connection-status">Connecting to DASH</span></div></div>
 
       <section class="journey-bar" aria-label="Your selected journey">
         <div class="journey-end origin"><span class="stop-symbol origin-symbol"></span><div><span class="field-label">FROM</span><h2 id="origin-name">4926 Eisenhower Av</h2><p id="origin-detail">Stop 4000816 · Eastbound</p></div></div>
         <div class="journey-connector"><span></span><i data-icon="arrow-right"></i></div>
         <div class="journey-end destination"><span class="stop-symbol destination-symbol"></span><div><span class="field-label">TO</span><h2 id="destination-name">Eisenhower Avenue station</h2><p id="destination-detail">Eisenhower Av + Hoffman St</p></div></div>
-        <button class="swap-button" id="swap" aria-label="Swap direction, go back to 4926 Eisenhower Avenue"><i data-icon="swap"></i><span>Swap direction</span></button>
+        <div class="journey-actions"><button class="swap-button" id="swap" aria-label="Swap direction, go back to 4926 Eisenhower Avenue"><i data-icon="swap"></i><span>Swap direction</span></button><a class="walk-link" id="walk-link" href="https://www.google.com/maps/dir/?api=1&destination=38.802525,-77.121925&travelmode=walking" target="_blank" rel="noopener noreferrer" aria-label="Walking directions to your pickup at 4926 Eisenhower Avenue"><i data-icon="walk"></i><span>Directions</span></a></div>
       </section>
 
       <div class="service-notice" id="service-notice" hidden><i data-icon="alert"></i><span id="service-notice-text"></span><button class="text-button" id="notice-details">Details <i data-icon="chevron-right"></i></button></div>
@@ -43,25 +43,27 @@
         <div class="live-grid">
           <aside class="ride-panel">
             <div class="section-title"><h2>Your next bus</h2><span class="data-badge" id="arrival-mode">CHECKING</span></div>
+            <p class="next-bus-identity" id="next-bus-identity">Finding your bus</p>
             <div class="next-arrival" id="next-arrival"><div class="arrival-time skeleton" aria-label="Loading arrival"><span>··</span><small>min</small></div><p class="arrival-caption">Finding your next connection</p></div>
-            <div class="ride-facts"><div><i data-icon="clock"></i><span>Ride · est. arrival</span><strong id="ride-duration">About 8 min</strong></div><div><i data-icon="stops"></i><span>Your journey</span><strong id="ride-stops">10 stops</strong></div></div>
+            <div class="ride-facts"><div><span>Ride time</span><strong id="ride-duration">≈ 8 min</strong></div><div><span id="arrival-place">At station</span><strong id="ride-arrival">Checking</strong></div><div><span>Your ride</span><strong id="ride-stops">10 stops</strong></div></div>
             <div class="following"><div class="subheading"><h3>Coming after</h3><span id="arrival-window">Next departures</span></div><div id="following-arrivals" class="following-list"><div class="loading-line"></div><div class="loading-line"></div></div></div>
-            <a class="walk-link" id="walk-link" href="https://www.google.com/maps/dir/?api=1&destination=38.802525,-77.121925&travelmode=walking" target="_blank" rel="noopener noreferrer"><span class="walk-icon"><i data-icon="walk"></i></span><span><strong>Get to your stop</strong><small id="walk-link-sub">Walking directions to 4926 Eisenhower</small></span><i data-icon="arrow-up-right"></i></a>
-            <p class="refresh-note"><span id="updated-at">Live data refreshes every 20 seconds</span><span class="refresh-track"><span id="refresh-progress"></span></span></p>
           </aside>
 
-          <section class="map-panel" aria-label="Bus route map">
+          <section class="map-panel" id="map-panel" aria-label="Bus route map">
+            <div class="map-canvas">
             <div class="map-topline"><span class="map-heading"><span class="route-square">32</span><span id="map-direction">Toward King St-Old Town</span></span><span class="map-live-label" id="map-live-label">Route map</span></div>
             <div id="map" role="region" aria-label="Interactive map of Route 32 stops and live buses"></div>
             <div class="map-fallback" id="map-fallback" hidden><i data-icon="map"></i><p>Map tiles are unavailable.</p><span>Your stop list and arrivals are still available.</span></div>
-            <button class="map-fit icon-button" id="map-fit" title="Show my journey" aria-label="Fit map to your journey"><i data-icon="expand"></i></button>
-            <div class="map-legend"><span><b class="legend-line"></b>Your ride</span><span><b class="legend-stop"></b>Bus stop</span><span><b class="legend-bus"><i data-icon="bus"></i></b>Live bus</span></div>
+            <button class="map-fit" id="map-fit" title="Show your trip and next bus" aria-label="Show my trip"><i data-icon="locate"></i><span>My trip</span></button>
+            <button class="map-interact" id="map-interact" aria-label="Move map" aria-controls="map" aria-pressed="false"><i data-icon="map"></i><span>Move map</span></button>
+            </div>
             <div class="vehicle-strip"><span class="vehicle-icon"><i data-icon="bus"></i></span><div><strong id="vehicle-title">Locating buses on your route</strong><span id="vehicle-subtitle">Positions come directly from DASH Tracker</span></div><button id="follow-bus" class="text-button" disabled>Find bus <i data-icon="locate"></i></button></div>
+            <div class="map-footer"><p class="refresh-note"><span id="updated-at">Connecting to DASH</span><span class="refresh-track"><span id="refresh-progress"></span></span></p><button class="text-button" id="show-stops">Stops <i data-icon="list"></i></button></div>
           </section>
         </div>
 
         <section class="route-strip" aria-label="Stops along your journey">
-          <div class="route-strip-heading"><div><h2>Along the way</h2><p id="stop-progress-label">Your boarding stop to your destination</p></div><button class="text-button" id="show-stops">All stops <i data-icon="list"></i></button></div>
+          <div class="route-strip-heading"><div><h2>Along the way</h2><p id="stop-progress-label">Your boarding stop to your destination</p></div></div>
           <div class="stop-timeline" id="stop-timeline"></div>
         </section>
       </section>

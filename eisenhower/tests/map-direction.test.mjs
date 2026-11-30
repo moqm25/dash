@@ -1,42 +1,44 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getBusDirection } from '../public/map-direction.js';
+import { getBusDirection, COMMUTE_ENDPOINTS } from '../public/map-direction.js';
 
-const east = { shape: [[38.8, -77.12], [38.8, -77.11], [38.8, -77.1]] };
-const west = { shape: [...east.shape].reverse() };
-const closeTo = (value, expected) => assert.ok(Math.abs(value - expected) < .01, `${value} should be near ${expected}`);
+const midway = { lat: 38.802, lon: -77.096 };
+const near = (value, expected) => assert.ok(Math.abs(value - expected) < .01);
 
-test('northward GPS bearing zero is preserved rather than treated as unavailable', () => {
-  const result = getBusDirection({ bearing: 0, direction: 1 }, east, '0');
-  assert.equal(result.bearing, 0);
-  assert.equal(result.label, 'To station');
-  assert.match(result.description, /Eisenhower Avenue station/);
+test('a bus between the stops points toward the station regardless of reported GPS heading', () => {
+  const east = getBusDirection({ ...midway, direction: 1, bearing: 270 });
+  assert.ok(east.bearing > 90 && east.bearing < 100);
+  assert.equal(east.label, 'To station');
+  assert.match(east.description, /Eisenhower Avenue station/);
+  assert.equal(east.bearing, getBusDirection({ ...midway, direction: 1, bearing: 0 }).bearing);
 });
 
-test('the vehicle direction selects the return destination for numeric or string zero', () => {
+test('numeric and string return directions point directly toward 4926', () => {
   for (const direction of [0, '0']) {
-    const result = getBusDirection({ bearing: 270, direction }, west, '1');
-    assert.equal(result.bearing, 270);
+    const result = getBusDirection({ ...midway, direction, bearing: 90 }, '1');
+    assert.ok(result.bearing > 270 && result.bearing < 280);
     assert.equal(result.label, 'To 4926');
     assert.match(result.description, /4926 Eisenhower Avenue/);
   }
 });
 
-test('null GPS bearing follows the forward shape in either direction', () => {
-  closeTo(getBusDirection({ bearing: null, lat: 38.8, lon: -77.11 }, east, '1').bearing, 90);
-  closeTo(getBusDirection({ bearing: null, lat: 38.8, lon: -77.11 }, west, '0').bearing, 270);
+test('the arrow follows the endpoint position rather than a fixed east/west orientation', () => {
+  const station = COMMUTE_ENDPOINTS.station;
+  const home = COMMUTE_ENDPOINTS.home;
+  near(getBusDirection({ lat: station.lat - .01, lon: station.lon, bearing: 180 }, '1').bearing, 0);
+  near(getBusDirection({ lat: home.lat + .01, lon: home.lon, bearing: 0 }, '0').bearing, 180);
 });
 
-test('missing coordinates or geometry use the selected direction without assuming null means north', () => {
-  assert.equal(getBusDirection({ bearing: null, lat: null, lon: null }, east, '0').bearing, 270);
-  assert.equal(getBusDirection({ lat: 38.8, lon: -77.11 }, null, '1').bearing, 90);
-  assert.equal(getBusDirection({ bearing: NaN, lat: Infinity, lon: -77.11 }, east, '0').bearing, 270);
-  assert.equal(getBusDirection({ direction: null }, null, '1').label, 'To station');
+test('missing vehicle direction uses the selected journey destination', () => {
+  assert.equal(getBusDirection(midway, '0').label, 'To 4926');
+  assert.equal(getBusDirection(midway, '1').label, 'To station');
 });
 
-test('duplicate or invalid shape points cannot generate an invalid heading', () => {
-  const route = { shape: [[38.8, -77.12], [38.8, -77.12], [null, -77.11], [38.8, -77.11], [38.8, -77.11]] };
-  closeTo(getBusDirection({ lat: 38.8, lon: -77.12 }, route, '1').bearing, 90);
-  closeTo(getBusDirection({ lat: 38.8, lon: -77.11 }, route, '1').bearing, 90);
-  assert.equal(getBusDirection({ lat: 38.8, lon: -77.12 }, { shape: [[38.8, -77.12], [38.8, -77.12]] }, '0').bearing, 270);
+test('invalid or coincident coordinates retain a finite direction toward the selected endpoint', () => {
+  for (const vehicle of [null, {}, { lat: null, lon: null }, { lat: Infinity, lon: -77.1 }, { lat: 91, lon: 0 }]) {
+    assert.equal(getBusDirection(vehicle, '1').bearing, 90);
+    assert.equal(getBusDirection(vehicle, '0').bearing, 270);
+  }
+  assert.equal(getBusDirection(COMMUTE_ENDPOINTS.station, '1').bearing, 90);
+  assert.equal(getBusDirection(COMMUTE_ENDPOINTS.home, '0').bearing, 270);
 });
