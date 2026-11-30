@@ -122,7 +122,8 @@ async function setup({ now = '2026-11-30T10:10:00Z', mode = 'fresh', recordedAge
   env.flush = async () => { for (let index = 0; index < 24; index++) await Promise.resolve(); };
   const source = appSource
     .replace("'./schedule.js'", JSON.stringify(new URL('../public/schedule.js', import.meta.url).href))
-    .replace("'./tracker.js'", JSON.stringify(new URL('../public/tracker.js', import.meta.url).href));
+    .replace("'./tracker.js'", JSON.stringify(new URL('../public/tracker.js', import.meta.url).href))
+    .replace("'./map-direction.js'", JSON.stringify(new URL('../public/map-direction.js', import.meta.url).href));
   try {
     await import(`data:text/javascript;base64,${Buffer.from(`${source}\n// DOM test ${++moduleNumber}`).toString('base64')}`);
     await env.flush();

@@ -1,5 +1,6 @@
 import { getDirection, getServiceDay, getSchedule, getUpcomingSchedule, formatClock, formatTime } from './schedule.js';
 import { getLiveData } from './tracker.js';
+import { getBusDirection } from './map-direction.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -12,6 +13,7 @@ const paths = {
   'arrow-right':'M4 12h16m-6-6 6 6-6 6',
   'arrow-up-right':'M6 18 18 6M6 6h12v12',
   'arrow-down':'M12 4v16m-6-6 6 6 6-6',
+  'arrow-up':'M12 20V4m-6 6 6-6 6 6',
   swap:'M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4',
   clock:'M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   stops:'M6 4v16M18 4v16M3 7h6m6 10h6M6 3a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm12 16a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z',
@@ -174,10 +176,10 @@ function drawMap(){
   if(!state.map||!route())return;
   state.mapRoute.clearLayers();state.mapStops.clearLayers();
   const r=route(),o=origin(),d=destination(),pts=r.shape;
-  L.polyline(pts,{color:'#a9afa2',weight:3,opacity:.45}).addTo(state.mapRoute);
+  L.polyline(pts,{color:'#8b967a',weight:4,opacity:.65}).addTo(state.mapRoute);
   const start=nearestIndex(pts,o),end=nearestIndex(pts,d),ride=pts.slice(Math.min(start,end),Math.max(start,end)+1);
-  L.polyline(ride,{color:'#ffffff',weight:9,opacity:1}).addTo(state.mapRoute);
-  L.polyline(ride,{color:'#637729',weight:5,opacity:1}).addTo(state.mapRoute);
+  L.polyline(ride,{color:'#ffffff',weight:12,opacity:1,interactive:false}).addTo(state.mapRoute);
+  L.polyline(ride,{color:'#4d6421',weight:7,opacity:1}).addTo(state.mapRoute);
   const selected=new Set(segment().map(s=>s.id));
   for(const stop of r.stops){
     if(stop.id===o.id||stop.id===d.id)continue;
@@ -195,12 +197,18 @@ function fitJourney(){if(!state.map||!origin())return;const stops=[...segment()]
 function closestStop(vehicle){const stops=route().stops;return stops.reduce((closest,stop)=>distance(stop,vehicle)<distance(closest,vehicle)?stop:closest,stops[0]);}
 function renderVehicles(firstArrival){
   const now=Date.now(),vehicles=(state.live?.vehicles||[]).filter(v=>v.recordedAt&&now-v.recordedAt<120_000);
-  const signature=JSON.stringify(vehicles.map(v=>[v.id,v.lat,v.lon,v.recordedAt]));
+  const markerSize=matchMedia('(max-width:620px)').matches?28:34;
+  const signature=JSON.stringify([state.direction,markerSize,vehicles.map(v=>[v.id,v.lat,v.lon,v.bearing,v.direction,v.recordedAt])]);
   if(state.mapVehicles&&state.vehicleSignature!==signature){
   state.mapVehicles.clearLayers();
   for(const v of vehicles){
-    const nearby=closestStop(v);
-    L.marker([v.lat,v.lon],{icon:L.divIcon({className:'bus-wrapper',html:`<span class="bus-marker">${icon('bus')}</span>`,iconSize:[34,34],iconAnchor:[17,17]}),zIndexOffset:500}).bindPopup(`<strong>DASH 32 · Bus ${escape(v.id.replace(/^1_/,''))}</strong><br>Near ${escape(prettyStop(nearby))}<br><small>GPS updated ${Math.max(0,Math.floor((now-v.recordedAt)/1000))}s ago</small>`).addTo(state.mapVehicles);
+    const r=route(),nearby=closestStop(v),heading=getBusDirection(v,r,state.direction);
+    const stopIndex=r.stops.indexOf(nearby),startIndex=r.stops.indexOf(origin()),endIndex=r.stops.findIndex(s=>s.id===r.destinationId);
+    const onCommute=stopIndex>=startIndex&&stopIndex<=endIndex;
+    const description=onCommute?heading.description:`Heading toward ${r.headsign}`;
+    const busId=v.id.replace(/^1_/,'');
+    const directionBadge=`<span class="bus-direction" aria-hidden="true"><span class="bus-heading-arrow" style="--bus-heading:${heading.bearing}deg">${icon('arrow-up')}</span>${onCommute?`<span class="bus-direction-label">${escape(heading.label)}</span>`:''}</span>`;
+    L.marker([v.lat,v.lon],{icon:L.divIcon({className:'bus-wrapper',html:`${directionBadge}<span class="bus-marker">${icon('bus')}</span>`,iconSize:[markerSize,markerSize],iconAnchor:[markerSize/2,markerSize/2]}),title:`Bus ${busId} · ${description}`,zIndexOffset:500}).bindPopup(`<strong>DASH 32 · Bus ${escape(busId)}</strong><br>${escape(description)}<br>Near ${escape(prettyStop(nearby))}<br><small>GPS updated ${Math.max(0,Math.floor((now-v.recordedAt)/1000))}s ago</small>`).addTo(state.mapVehicles);
   }
   state.vehicleSignature=signature;
   }
